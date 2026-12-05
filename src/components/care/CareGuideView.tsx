@@ -27,6 +27,24 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
   const [guide, setGuide] = useState<CareGuideResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const applyGuideResponse = (res: CareGuideResponse) => {
+    const isNonPlant =
+      res?.isPlant === false ||
+      /no se ha identificado|no s'ha identificat|no plant identified|not a plant|لم يتم/i.test(res?.plantName || '');
+
+    if (isNonPlant) {
+      const msg =
+        (typeof res?.watering === 'object' && res?.watering?.tips) ||
+        (Array.isArray(res?.commonMistakes) && res.commonMistakes[0]) ||
+        t('notAPlant.message');
+      setError(msg);
+      setGuide(null);
+      return;
+    }
+
+    setGuide(res);
+  };
+
   const processAndAnalyzePhoto = async (file: File, precomputedDataUrl?: string) => {
     if (!file || isLoading) return;
 
@@ -55,8 +73,8 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
       const res = await fetchCareGuide({
         imageBase64: dataUrl,
         plantName: query.trim() || undefined
-      });
-      setGuide(res);
+      }, language);
+      applyGuideResponse(res);
     } catch (err: any) {
       console.error('[GreenLens: CareGuide error]', err);
       setError(t('guide.analysisError'));
@@ -92,20 +110,8 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
       const res = await fetchCareGuide({
         plantName: plantName.trim(),
         imageBase64: photoPreview || undefined
-      });
-
-      const isNonPlant =
-        res?.isPlant === false ||
-        /no se ha identificado|no s'ha identificat|no plant identified|not a plant|لم يتم/i.test(res?.plantName || '');
-
-      if (isNonPlant) {
-        const msg = (typeof res?.watering === 'object' && res?.watering?.tips) || res?.commonMistakes?.[0] || t('notAPlant.message');
-        setError(msg);
-        setGuide(null);
-        return;
-      }
-
-      setGuide(res);
+      }, language);
+      applyGuideResponse(res);
     } catch (err: any) {
       setError(t('guide.analysisError'));
     } finally {
@@ -218,7 +224,7 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
           <div className="relative rounded-xl overflow-hidden aspect-video bg-black/5 max-h-56 flex items-center justify-center">
             <img
               src={photoPreview}
-              alt="Planta para guía"
+              alt={t('guide.photoAlt')}
               className="w-full h-full object-cover"
             />
             {!isLoading && (
@@ -371,9 +377,11 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
             <button
               onClick={() => {
                 if (photoPreview) {
-                  fetchCareGuide({ imageBase64: photoPreview, plantName: query.trim() || undefined })
-                    .then((res) => { setGuide(res); setError(null); })
-                    .catch((e) => setError(e?.message || 'Error al reintentar'));
+                  setIsLoading(true);
+                  fetchCareGuide({ imageBase64: photoPreview, plantName: query.trim() || undefined }, language)
+                    .then((res) => { setError(null); applyGuideResponse(res); })
+                    .catch(() => setError(t('guide.analysisError')))
+                    .finally(() => setIsLoading(false));
                 } else if (query.trim()) {
                   handleSearch(query);
                 }
@@ -388,15 +396,60 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
       )}
 
       {/* Guide Content Display */}
-      {guide && !isLoading && (
+      {guide && !isLoading && (() => {
+        const issuesList: string[] = Array.isArray(guide.commonIssues) && guide.commonIssues.length > 0
+          ? guide.commonIssues
+          : Array.isArray(guide.commonMistakes)
+            ? guide.commonMistakes
+            : typeof guide.commonIssues === 'string' && guide.commonIssues.trim()
+              ? [guide.commonIssues.trim()]
+              : typeof guide.commonMistakes === 'string' && (guide.commonMistakes as string).trim()
+                ? [(guide.commonMistakes as string).trim()]
+                : [];
+
+        const hasLight = Boolean(
+          (typeof guide.light === 'object' && guide.light !== null && (guide.light.requirement || guide.light.placement)) ||
+          (typeof guide.light === 'string' && guide.light.trim())
+        );
+        const hasWatering = Boolean(
+          (typeof guide.watering === 'object' && guide.watering !== null && (guide.watering.frequency || guide.watering.amount || guide.watering.tips)) ||
+          (typeof guide.watering === 'string' && guide.watering.trim())
+        );
+        const hasTemperature = Boolean(
+          (typeof guide.temperature === 'object' && guide.temperature !== null && (guide.temperature.ideal || guide.temperature.min || guide.temperature.max)) ||
+          (typeof guide.temperature === 'string' && guide.temperature.trim())
+        );
+        const hasHumidity = Boolean(
+          (typeof guide.humidity === 'object' && guide.humidity !== null && (guide.humidity.percentage || guide.humidity.advice)) ||
+          (typeof guide.humidity === 'string' && guide.humidity.trim())
+        );
+        const hasSoil = Boolean(
+          (typeof guide.soil === 'object' && guide.soil !== null && (guide.soil.type || guide.soil.drainage)) ||
+          (typeof guide.soil === 'string' && guide.soil.trim())
+        );
+        const hasFertilizer = Boolean(
+          (typeof guide.fertilizer === 'object' && guide.fertilizer !== null && (guide.fertilizer.frequency || guide.fertilizer.type)) ||
+          (typeof guide.fertilizer === 'string' && guide.fertilizer.trim())
+        );
+        const hasPruning = Boolean(
+          (typeof guide.pruning === 'object' && guide.pruning !== null && (guide.pruning.season || guide.pruning.technique)) ||
+          (typeof guide.pruning === 'string' && guide.pruning.trim())
+        );
+        const hasSeasons = Boolean(
+          guide.seasonalAdvice &&
+          typeof guide.seasonalAdvice === 'object' &&
+          (guide.seasonalAdvice.spring || guide.seasonalAdvice.summer || guide.seasonalAdvice.autumn || guide.seasonalAdvice.winter)
+        );
+
+        return (
         <div className="space-y-4">
           {/* Header Card */}
           <div className="bg-white rounded-2xl p-5 border border-[#e1e3e4] space-y-2">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-bold text-[#191c1d]">
-                {guide.name || guide.plantName || 'Guía Botánica'}
+                {guide.name || guide.plantName || t('guide.botanicalGuide')}
               </h2>
-              {guide.scientificName && (
+              {guide.scientificName && guide.scientificName !== 'N/A' && (
                 <span className="text-xs italic text-[#526360]">
                   {guide.scientificName}
                 </span>
@@ -417,12 +470,16 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">wb_sunny</span>
                 <span>{t('guide.light')}</span>
               </div>
-              {typeof guide.light === 'object' && guide.light !== null ? (
+              {!hasLight ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.light === 'object' && guide.light !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.light.requirement && (
                     <p>
                       <span className="font-semibold text-[#526360]">
-                        {t('conditions.lightAssessment') || 'Requisito'}:{' '}
+                        {t('guide.requirement')}:{' '}
                       </span>
                       {guide.light.requirement}
                     </p>
@@ -430,7 +487,7 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                   {guide.light.placement && (
                     <p>
                       <span className="font-semibold text-[#526360]">
-                        {t('light.locationAdvice') || 'Ubicación'}:{' '}
+                        {t('guide.placement')}:{' '}
                       </span>
                       {guide.light.placement}
                     </p>
@@ -438,7 +495,7 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.light || '')}
+                  {String(guide.light)}
                 </p>
               )}
             </div>
@@ -449,7 +506,11 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">water_drop</span>
                 <span>{t('guide.watering')}</span>
               </div>
-              {typeof guide.watering === 'object' && guide.watering !== null ? (
+              {!hasWatering ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.watering === 'object' && guide.watering !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.watering.frequency && (
                     <p>
@@ -473,7 +534,7 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.watering || '')}
+                  {String(guide.watering)}
                 </p>
               )}
             </div>
@@ -484,28 +545,32 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">device_thermostat</span>
                 <span>{t('guide.temperature')}</span>
               </div>
-              {typeof guide.temperature === 'object' && guide.temperature !== null ? (
+              {!hasTemperature ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.temperature === 'object' && guide.temperature !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.temperature.ideal && (
                     <p>
                       <span className="font-semibold text-[#526360]">
-                        {t('conditions.ideal') || 'Ideal'}:{' '}
+                        {t('guide.ideal')}:{' '}
                       </span>
                       {guide.temperature.ideal}
                     </p>
                   )}
                   {(guide.temperature.min || guide.temperature.max) && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Rango: </span>
-                      {guide.temperature.min ? `${guide.temperature.min} mín` : ''}
+                      <span className="font-semibold text-[#526360]">{t('guide.range')}: </span>
+                      {guide.temperature.min ? `${guide.temperature.min} ${t('guide.min')}` : ''}
                       {guide.temperature.min && guide.temperature.max ? ' - ' : ''}
-                      {guide.temperature.max ? `${guide.temperature.max} máx` : ''}
+                      {guide.temperature.max ? `${guide.temperature.max} ${t('guide.max')}` : ''}
                     </p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.temperature || '')}
+                  {String(guide.temperature)}
                 </p>
               )}
             </div>
@@ -516,11 +581,15 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">water</span>
                 <span>{t('guide.humidity')}</span>
               </div>
-              {typeof guide.humidity === 'object' && guide.humidity !== null ? (
+              {!hasHumidity ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.humidity === 'object' && guide.humidity !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.humidity.percentage && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Humedad: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.humidity')}: </span>
                       {guide.humidity.percentage}
                     </p>
                   )}
@@ -530,7 +599,7 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.humidity || '')}
+                  {String(guide.humidity)}
                 </p>
               )}
             </div>
@@ -541,24 +610,28 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">landscape</span>
                 <span>{t('guide.soil')}</span>
               </div>
-              {typeof guide.soil === 'object' && guide.soil !== null ? (
+              {!hasSoil ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.soil === 'object' && guide.soil !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.soil.type && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Tipo: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.type')}: </span>
                       {guide.soil.type}
                     </p>
                   )}
                   {guide.soil.drainage && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Drenaje: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.drainage')}: </span>
                       {guide.soil.drainage}
                     </p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.soil || '')}
+                  {String(guide.soil)}
                 </p>
               )}
             </div>
@@ -569,24 +642,28 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">eco</span>
                 <span>{t('guide.fertilizer')}</span>
               </div>
-              {typeof guide.fertilizer === 'object' && guide.fertilizer !== null ? (
+              {!hasFertilizer ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.fertilizer === 'object' && guide.fertilizer !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.fertilizer.frequency && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Frecuencia: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.frequency')}: </span>
                       {guide.fertilizer.frequency}
                     </p>
                   )}
                   {guide.fertilizer.type && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Tipo: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.type')}: </span>
                       {guide.fertilizer.type}
                     </p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.fertilizer || '')}
+                  {String(guide.fertilizer)}
                 </p>
               )}
             </div>
@@ -597,24 +674,28 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                 <span className="material-symbols-outlined text-lg">content_cut</span>
                 <span>{t('guide.pruning')}</span>
               </div>
-              {typeof guide.pruning === 'object' && guide.pruning !== null ? (
+              {!hasPruning ? (
+                <p className="text-xs text-[#526360] italic leading-relaxed">
+                  {t('guide.sectionUnavailable')}
+                </p>
+              ) : typeof guide.pruning === 'object' && guide.pruning !== null ? (
                 <div className="space-y-1 text-xs text-[#191c1d] leading-relaxed">
                   {guide.pruning.season && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Época: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.season')}: </span>
                       {guide.pruning.season}
                     </p>
                   )}
                   {guide.pruning.technique && (
                     <p>
-                      <span className="font-semibold text-[#526360]">Técnica: </span>
+                      <span className="font-semibold text-[#526360]">{t('guide.technique')}: </span>
                       {guide.pruning.technique}
                     </p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-[#191c1d] leading-relaxed">
-                  {String(guide.pruning || '')}
+                  {String(guide.pruning)}
                 </p>
               )}
             </div>
@@ -636,55 +717,58 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
           </div>
 
           {/* Seasonal Advice */}
-          {guide.seasonalAdvice && typeof guide.seasonalAdvice === 'object' && (
-            <div className="bg-white rounded-2xl p-5 border border-[#e1e3e4] space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#526360] flex items-center gap-2">
-                <span className="material-symbols-outlined text-teal-600 text-base">
-                  calendar_month
-                </span>
-                <span>Consejos por Estación</span>
-              </h3>
+          <div className="bg-white rounded-2xl p-5 border border-[#e1e3e4] space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#526360] flex items-center gap-2">
+              <span className="material-symbols-outlined text-teal-600 text-base">
+                calendar_month
+              </span>
+              <span>{t('guide.seasonalAdvice')}</span>
+            </h3>
+            {hasSeasons && guide.seasonalAdvice ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#191c1d]">
                 {guide.seasonalAdvice.spring && (
                   <div className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-100">
-                    <span className="font-bold text-emerald-800 block mb-0.5">🌱 Primavera</span>
+                    <span className="font-bold text-emerald-800 block mb-0.5">🌱 {t('guide.spring')}</span>
                     <p className="text-[#3d4946]">{guide.seasonalAdvice.spring}</p>
                   </div>
                 )}
                 {guide.seasonalAdvice.summer && (
                   <div className="p-2.5 rounded-xl bg-amber-50/60 border border-amber-100">
-                    <span className="font-bold text-amber-800 block mb-0.5">☀️ Verano</span>
+                    <span className="font-bold text-amber-800 block mb-0.5">☀️ {t('guide.summer')}</span>
                     <p className="text-[#3d4946]">{guide.seasonalAdvice.summer}</p>
                   </div>
                 )}
                 {guide.seasonalAdvice.autumn && (
                   <div className="p-2.5 rounded-xl bg-orange-50/60 border border-orange-100">
-                    <span className="font-bold text-orange-800 block mb-0.5">🍂 Otoño</span>
+                    <span className="font-bold text-orange-800 block mb-0.5">🍂 {t('guide.autumn')}</span>
                     <p className="text-[#3d4946]">{guide.seasonalAdvice.autumn}</p>
                   </div>
                 )}
                 {guide.seasonalAdvice.winter && (
                   <div className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-100">
-                    <span className="font-bold text-blue-800 block mb-0.5">❄️ Invierno</span>
+                    <span className="font-bold text-blue-800 block mb-0.5">❄️ {t('guide.winter')}</span>
                     <p className="text-[#3d4946]">{guide.seasonalAdvice.winter}</p>
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            ) : (
+              <p className="text-xs text-[#526360] italic leading-relaxed">
+                {t('guide.sectionUnavailable')}
+              </p>
+            )}
+          </div>
 
           {/* Common Issues / Mistakes */}
-          {((guide.commonIssues && guide.commonIssues.length > 0) ||
-            (guide.commonMistakes && guide.commonMistakes.length > 0)) && (
-            <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-5 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-2">
-                <span className="material-symbols-outlined text-amber-700 text-base">
-                  warning
-                </span>
-                <span>{t('guide.commonIssues')}</span>
-              </h3>
+          <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-5 space-y-2.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-2">
+              <span className="material-symbols-outlined text-amber-700 text-base">
+                warning
+              </span>
+              <span>{t('guide.commonIssues')}</span>
+            </h3>
+            {issuesList.length > 0 ? (
               <ul className="space-y-1.5">
-                {(guide.commonIssues || guide.commonMistakes || []).map((issue: any, i: number) => (
+                {issuesList.map((issue: any, i: number) => (
                   <li
                     key={i}
                     className="text-xs text-amber-950 leading-relaxed flex items-start gap-2"
@@ -700,10 +784,15 @@ export const CareGuideView: React.FC<CareGuideViewProps> = ({ onBack, recentScan
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
+            ) : (
+              <p className="text-xs text-amber-800/80 italic leading-relaxed">
+                {t('guide.sectionUnavailable')}
+              </p>
+            )}
+          </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -213,15 +213,15 @@ export interface CareGuideResponse {
   plantName?: string;
   scientificName?: string;
   description?: string;
-  light?: string | { requirement?: string; placement?: string };
-  watering?: string | { frequency?: string; tips?: string; amount?: string };
-  temperature?: string | { min?: string; max?: string; ideal?: string };
-  humidity?: string | { percentage?: string; advice?: string };
-  soil?: string | { type?: string; drainage?: string };
-  pruning?: string | { season?: string; technique?: string };
-  fertilizer?: string | { frequency?: string; type?: string };
+  light?: string | { requirement?: string; placement?: string } | null;
+  watering?: string | { frequency?: string; tips?: string; amount?: string } | null;
+  temperature?: string | { min?: string; max?: string; ideal?: string } | null;
+  humidity?: string | { percentage?: string; advice?: string } | null;
+  soil?: string | { type?: string; drainage?: string } | null;
+  pruning?: string | { season?: string; technique?: string } | null;
+  fertilizer?: string | { frequency?: string; type?: string } | null;
   precautions?: string;
-  seasonalAdvice?: { spring?: string; summer?: string; autumn?: string; winter?: string };
+  seasonalAdvice?: { spring?: string; summer?: string; autumn?: string; winter?: string } | null;
   commonMistakes?: string[];
   commonIssues?: string[];
 }

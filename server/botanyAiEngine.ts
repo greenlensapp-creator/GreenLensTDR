@@ -956,10 +956,34 @@ function repairIncompleteJson(text: string): any {
     candidate += '"';
   }
 
-  const openBraces = (candidate.match(/{/g) || []).length;
-  const closeBraces = (candidate.match(/}/g) || []).length;
-  for (let i = 0; i < openBraces - closeBraces; i++) {
-    candidate += '}';
+  // Cerrar corchetes y llaves pendientes en orden inverso al de apertura
+  const stack: string[] = [];
+  let inString = false;
+  let escapeNext = false;
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i];
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escapeNext = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if ((ch === '}' || ch === ']') && stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop();
+      }
+    }
+  }
+  while (stack.length > 0) {
+    candidate += stack.pop();
   }
 
   try {
@@ -1080,34 +1104,23 @@ STRICT LANGUAGE RULE: All text values MUST be in ${targetLangName}.`;
 
     case 'care_guide': {
       const { imageBase64, plantName } = request.payload;
-      const system = `You are a botanical and agronomy expert for GreenLens.
-Create a personalized care guide.
+      const system = `Botanical care guide advisor for GreenLens. Output language: ${targetLangName}.
+Rules:
+- Reply ONLY with one valid minified JSON object. No markdown, intro, or outro.
+- Write ALL text values (except Latin scientificName) strictly in ${targetLangName}. Never mix languages.
+- Keep every field concise and practical (4-12 words per text field; 3 short items in commonMistakes). No filler.
+- ALL 9 care sections below are REQUIRED when isPlant is true. Never omit any key.
+- If photo/name is NOT an identifiable plant: {"isPlant":false,"plantName":"<not a plant in ${targetLangName}>","scientificName":"N/A","light":null,"watering":null,"temperature":null,"humidity":null,"soil":null,"fertilizer":null,"pruning":null,"seasonalAdvice":null,"commonMistakes":["<reason in ${targetLangName}>"]}
+- Otherwise return: {"isPlant":true,"plantName":"","scientificName":"","light":{"requirement":"","placement":""},"watering":{"frequency":"","amount":"","tips":""},"temperature":{"ideal":"","min":"","max":""},"humidity":{"percentage":"","advice":""},"soil":{"type":"","drainage":""},"fertilizer":{"frequency":"","type":""},"pruning":{"season":"","technique":""},"seasonalAdvice":{"spring":"","summer":"","autumn":"","winter":""},"commonMistakes":["","",""]}`;
 
-CRITICAL BOTANICAL VERIFICATION:
-- If the photo or name does NOT correspond to an identifiable plant species, return JSON with "isPlant": false, "plantName": "No se ha identificado ninguna planta" (in ${targetLangName}), "scientificName": "N/A", "watering": { "frequency": "N/A", "tips": "message in ${targetLangName}", "amount": "N/A" }, "light": { "requirement": "N/A", "placement": "N/A" }, "temperature": { "min": "N/A", "max": "N/A", "ideal": "N/A" }, "humidity": { "percentage": "N/A", "advice": "N/A" }, "soil": { "type": "N/A", "drainage": "N/A" }, "fertilizer": { "frequency": "N/A", "type": "N/A" }, "pruning": { "season": "N/A", "technique": "N/A" }, "seasonalAdvice": { "spring": "N/A", "summer": "N/A", "autumn": "N/A", "winter": "N/A" }, "commonMistakes": ["message in ${targetLangName} stating no plant was identified"].
-
-${baseJsonRule}
-
-Devuelve un JSON con:
-{
-  "isPlant": boolean,
-  "plantName": string,
-  "scientificName": string,
-  "watering": { "frequency": string, "tips": string, "amount": string },
-  "light": { "requirement": string, "placement": string },
-  "temperature": { "min": string, "max": string, "ideal": string },
-  "humidity": { "percentage": string, "advice": string },
-  "soil": { "type": string, "drainage": string },
-  "fertilizer": { "frequency": string, "type": string },
-  "pruning": { "season": string, "technique": string },
-  "seasonalAdvice": { "spring": string, "summer": string, "autumn": string, "winter": string },
-  "commonMistakes": string[]
-}`;
+      const userText = plantName
+        ? `Plant: "${plantName}". Return the complete concise care guide JSON strictly in ${targetLangName}.`
+        : `Identify the plant in this photo and return the complete concise care guide JSON strictly in ${targetLangName}.`;
 
       const userContent: any[] = [
         {
           type: 'text',
-          text: `Genera una guía de cuidados completa en ${targetLangName} para: ${plantName || 'la planta de la imagen'}. Si no es una planta identificable, marca isPlant: false.`
+          text: userText
         }
       ];
 
@@ -1121,7 +1134,7 @@ Devuelve un JSON con:
         });
       }
 
-      return { system, user: userContent, hasImage: Boolean(imageBase64) };
+      return { system, user: imageBase64 ? userContent : userText, hasImage: Boolean(imageBase64) };
     }
 
     case 'watering_calculation': {
@@ -1724,6 +1737,9 @@ export async function executeGroqApiCall<T>(
         if (request.operation === 'plant_identification') {
           return validateBotanicalResponse(parsed) as T;
         }
+        if (request.operation === 'care_guide') {
+          return validateAndNormalizeCareGuide(parsed, request.payload?.plantName) as T;
+        }
         return parsed as T;
       } catch (err: any) {
         lastError = err;
@@ -1930,6 +1946,238 @@ export async function handleIdentifyInfo(
   return await executeGroqApiCall(request, clientKey);
 }
 
+function cleanGuideStr(val: any): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed || /^(n\/a|na|none|null|undefined|-)$/i.test(trimmed)) return '';
+    return trimmed;
+  }
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) return val.map(cleanGuideStr).filter(Boolean).join(', ');
+  if (typeof val === 'object') return Object.values(val).map(cleanGuideStr).filter(Boolean).join('. ');
+  return '';
+}
+
+function cleanGuideList(val: any): string[] {
+  if (!val) return [];
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => {
+        if (item && typeof item === 'object') {
+          return cleanGuideStr(item.name ?? item.mistake ?? item.issue ?? item.problem ?? item.description ?? item);
+        }
+        return cleanGuideStr(item);
+      })
+      .filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    const cleaned = cleanGuideStr(val);
+    if (!cleaned) return [];
+    const parts = cleaned
+      .split(/\n|;/)
+      .map((s) => s.replace(/^[\s\-•*\d.)]+/, '').trim())
+      .filter(Boolean);
+    return parts.length > 0 ? parts : [cleaned];
+  }
+  if (typeof val === 'object') {
+    return Object.values(val).map(cleanGuideStr).filter(Boolean);
+  }
+  return [];
+}
+
+export function validateAndNormalizeCareGuide(raw: any, requestedPlantName?: string): any {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new BotanyAiError('INVALID_CARE_GUIDE', 'La respuesta de la guía de cuidados no tiene un formato válido.', 502);
+  }
+
+  const rawName = cleanGuideStr(raw.plantName ?? raw.name);
+  const isExplicitlyNonPlant =
+    raw.isPlant === false ||
+    /no se ha identificado ninguna planta|no s'ha identificat cap planta|no plant identified|not a plant|does not appear to be a plant|no parece ser una planta|لم يتم/i.test(
+      rawName
+    );
+
+  const commonMistakes = cleanGuideList(
+    raw.commonMistakes ?? raw.commonIssues ?? raw.common_mistakes ?? raw.common_issues ?? raw.problems
+  );
+
+  if (isExplicitlyNonPlant) {
+    return {
+      isPlant: false,
+      plantName: rawName || 'No se ha identificado ninguna planta',
+      name: rawName || 'No se ha identificado ninguna planta',
+      scientificName: 'N/A',
+      light: null,
+      watering: null,
+      temperature: null,
+      humidity: null,
+      soil: null,
+      fertilizer: null,
+      pruning: null,
+      seasonalAdvice: null,
+      commonMistakes,
+      commonIssues: commonMistakes
+    };
+  }
+
+  const normalizePair = (
+    rawVal: any,
+    primaryKeys: string[],
+    secondaryKeys: string[],
+    outPrimary: string,
+    outSecondary: string
+  ) => {
+    if (!rawVal) return null;
+    if (typeof rawVal === 'string') {
+      const s = cleanGuideStr(rawVal);
+      return s ? { [outPrimary]: s, [outSecondary]: '' } : null;
+    }
+    if (typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+      let v1 = '';
+      for (const k of primaryKeys) {
+        v1 = cleanGuideStr(rawVal[k]);
+        if (v1) break;
+      }
+      let v2 = '';
+      for (const k of secondaryKeys) {
+        v2 = cleanGuideStr(rawVal[k]);
+        if (v2) break;
+      }
+      if (!v1 && !v2) {
+        const fallback = cleanGuideStr(rawVal);
+        return fallback ? { [outPrimary]: fallback, [outSecondary]: '' } : null;
+      }
+      return { [outPrimary]: v1, [outSecondary]: v2 };
+    }
+    return null;
+  };
+
+  const light = normalizePair(
+    raw.light ?? raw.lighting ?? raw.sunlight,
+    ['requirement', 'level', 'need', 'intensity', 'desc', 'description'],
+    ['placement', 'location', 'advice', 'tips'],
+    'requirement',
+    'placement'
+  );
+
+  let watering: { frequency: string; amount: string; tips: string } | null = null;
+  const rawWatering = raw.watering ?? raw.water ?? raw.irrigation;
+  if (typeof rawWatering === 'string') {
+    const s = cleanGuideStr(rawWatering);
+    if (s) watering = { frequency: '', amount: '', tips: s };
+  } else if (rawWatering && typeof rawWatering === 'object' && !Array.isArray(rawWatering)) {
+    const frequency = cleanGuideStr(rawWatering.frequency ?? rawWatering.freq ?? rawWatering.schedule);
+    const amount = cleanGuideStr(rawWatering.amount ?? rawWatering.quantity ?? rawWatering.volume);
+    const tips = cleanGuideStr(rawWatering.tips ?? rawWatering.advice ?? rawWatering.notes ?? rawWatering.desc ?? rawWatering.description);
+    if (frequency || amount || tips) {
+      watering = { frequency, amount, tips };
+    }
+  }
+
+  let temperature: { ideal: string; min: string; max: string } | null = null;
+  const rawTemp = raw.temperature ?? raw.temp;
+  if (typeof rawTemp === 'string') {
+    const s = cleanGuideStr(rawTemp);
+    if (s) temperature = { ideal: s, min: '', max: '' };
+  } else if (rawTemp && typeof rawTemp === 'object' && !Array.isArray(rawTemp)) {
+    const ideal = cleanGuideStr(rawTemp.ideal ?? rawTemp.optimal ?? rawTemp.range ?? rawTemp.desc ?? rawTemp.description);
+    const min = cleanGuideStr(rawTemp.min ?? rawTemp.minimum);
+    const max = cleanGuideStr(rawTemp.max ?? rawTemp.maximum);
+    if (ideal || min || max) {
+      temperature = { ideal, min, max };
+    }
+  }
+
+  const humidity = normalizePair(
+    raw.humidity,
+    ['percentage', 'level', 'ideal', 'range', 'desc', 'description'],
+    ['advice', 'tips', 'notes'],
+    'percentage',
+    'advice'
+  );
+
+  const soil = normalizePair(
+    raw.soil ?? raw.substrate,
+    ['type', 'mix', 'substrate', 'desc', 'description'],
+    ['drainage', 'ph', 'advice', 'tips'],
+    'type',
+    'drainage'
+  );
+
+  const fertilizer = normalizePair(
+    raw.fertilizer ?? raw.fertiliser ?? raw.nutrients ?? raw.feeding,
+    ['frequency', 'schedule', 'season'],
+    ['type', 'kind', 'advice', 'desc', 'description'],
+    'frequency',
+    'type'
+  );
+
+  const pruning = normalizePair(
+    raw.pruning,
+    ['season', 'when', 'timing'],
+    ['technique', 'how', 'method', 'advice', 'desc', 'description'],
+    'season',
+    'technique'
+  );
+
+  let seasonalAdvice: { spring: string; summer: string; autumn: string; winter: string } | null = null;
+  const rawSeasons = raw.seasonalAdvice ?? raw.seasonal_advice ?? raw.seasons ?? raw.seasonalCare;
+  if (rawSeasons && typeof rawSeasons === 'object' && !Array.isArray(rawSeasons)) {
+    const spring = cleanGuideStr(rawSeasons.spring ?? rawSeasons.primavera);
+    const summer = cleanGuideStr(rawSeasons.summer ?? rawSeasons.verano ?? rawSeasons.estiu);
+    const autumn = cleanGuideStr(rawSeasons.autumn ?? rawSeasons.fall ?? rawSeasons.otono ?? rawSeasons['otoño'] ?? rawSeasons.tardor);
+    const winter = cleanGuideStr(rawSeasons.winter ?? rawSeasons.invierno ?? rawSeasons.hivern);
+    if (spring || summer || autumn || winter) {
+      seasonalAdvice = { spring, summer, autumn, winter };
+    }
+  }
+
+  const presentSections = [
+    light,
+    watering,
+    temperature,
+    humidity,
+    soil,
+    fertilizer,
+    pruning,
+    seasonalAdvice,
+    commonMistakes.length > 0 ? commonMistakes : null
+  ].filter(Boolean).length;
+
+  if (presentSections === 0) {
+    throw new BotanyAiError('INCOMPLETE_CARE_GUIDE', 'La respuesta de la guía de cuidados llegó vacía o incompleta.', 502);
+  }
+
+  if (presentSections < 9) {
+    console.warn(`[CareGuide] Normalized partial care guide response (${presentSections}/9 sections present).`);
+  }
+
+  const plantName = rawName || cleanGuideStr(requestedPlantName) || '';
+  const scientificName = cleanGuideStr(raw.scientificName);
+  const description = cleanGuideStr(raw.description);
+  const precautions = cleanGuideStr(raw.precautions ?? raw.warnings);
+
+  return {
+    isPlant: true,
+    plantName,
+    name: plantName,
+    ...(scientificName ? { scientificName } : {}),
+    ...(description ? { description } : {}),
+    ...(precautions ? { precautions } : {}),
+    light,
+    watering,
+    temperature,
+    humidity,
+    soil,
+    fertilizer,
+    pruning,
+    seasonalAdvice,
+    commonMistakes,
+    commonIssues: commonMistakes
+  };
+}
+
 export async function handleCareGuide(
   imageBase64?: string,
   plantName?: string,
@@ -1946,7 +2194,8 @@ export async function handleCareGuide(
     payload: { imageBase64, plantName }
   };
 
-  return await executeGroqApiCall(request, clientKey);
+  const result = await executeGroqApiCall<any>(request, clientKey);
+  return validateAndNormalizeCareGuide(result, plantName);
 }
 
 export async function handleWateringCalc(
